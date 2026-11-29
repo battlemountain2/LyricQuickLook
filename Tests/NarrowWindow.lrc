@@ -1,0 +1,6 @@
+[ti:Narrow Window Test]
+[ar:Layout Check]
+[al:Small Panels]
+[00:01.25]Open this in the smallest Quick Look panel you can
+[00:04.75]The cover, title, and timestamps should stay aligned
+[00:08.00]Nothing should overlap or run off the edge
