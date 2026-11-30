@@ -80,6 +80,36 @@ enum LyricPreview {
             return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
         }
 
+        /// The same hue and lightness with saturation pushed up, the
+        /// way music apps make cover colors feel vivid on screen.
+        /// Near-gray colors stay near-gray.
+        func boosted() -> RGB {
+            let (h, s, l) = hsl
+            guard s >= 0.05 else { return self }
+            return Self.hsl(h: h, s: min(1, s * 1.4 + 0.05), l: l)
+        }
+
+        /// Relative luminance, 0 for black and 1 for white.
+        var luminance: Double {
+            func linear(_ value: Double) -> Double {
+                value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+
+        /// Blend toward another color, stopping at the first amount
+        /// whose luminance is inside the requested range. Falls back
+        /// to the strongest blend when none qualifies.
+        func tuned(with other: RGB, amounts: [Double], minLuminance: Double? = nil, maxLuminance: Double? = nil) -> RGB {
+            for amount in amounts {
+                let candidate = blended(with: other, amount: amount)
+                if let minLuminance, candidate.luminance < minLuminance { continue }
+                if let maxLuminance, candidate.luminance > maxLuminance { continue }
+                return candidate
+            }
+            return blended(with: other, amount: amounts.last ?? 0)
+        }
+
         func rgba(alpha: Double) -> String {
             func byte(_ value: Double) -> Int {
                 Int((min(1, max(0, value)) * 255).rounded())
@@ -125,30 +155,38 @@ enum LyricPreview {
 
     static func palette(from artwork: Data?) -> CoverPalette {
         guard let artwork,
-              let average = averageColor(of: artwork) else {
+              let colors = dominantColors(of: artwork) else {
             return .default
         }
-        let (hue, saturation, _) = average.hsl
+        let average = colors.first.boosted()
+        let second = colors.second.boosted()
+        let (hue, saturation, _) = colors.first.hsl
         // Grayscale and near-grayscale covers still set the theme:
         // the blends below stay neutral, and the accent becomes a
         // gray shade tuned for each mode instead of a tint.
-        let monochrome = saturation < 0.14
+        let monochrome = saturation < 0.14 && colors.second.hsl.s < 0.14
         let white = RGB(r: 1, g: 1, b: 1)
+        let black = RGB(r: 0, g: 0, b: 0)
         let darkPaper = RGB(r: 0.098, g: 0.086, b: 0.125) // #191620
+        let deep = RGB(r: 0.05, g: 0.045, b: 0.07)
 
         // One immersive gradient for the whole preview, header and
-        // lyrics alike, in the spirit of Apple Music's lyrics view:
-        // richest at the top, easing to a softer (light mode) or
-        // deeper (dark mode) shade at the bottom, so lyric text
-        // keeps strong contrast everywhere on it.
-        let heroLight = average.blended(with: white, amount: 0.66)
-        let heroDark = average.blended(with: darkPaper, amount: 0.48)
-        let canvasLight = average.blended(with: white, amount: 0.78)
-        let canvasDark = average.blended(with: darkPaper, amount: 0.66)
-        let bottomLight = average.blended(with: white, amount: 0.88)
-        let bottomDark = average.blended(with: RGB(r: 0.05, g: 0.045, b: 0.07), amount: 0.78)
-        let shadowLight = average.blended(with: RGB(r: 0, g: 0, b: 0), amount: 0.35).rgba(alpha: 0.35)
-        let shadowDark = average.blended(with: RGB(r: 0, g: 0, b: 0), amount: 0.55).rgba(alpha: 0.50)
+        // lyrics alike, in the spirit of Apple Music's lyrics view.
+        // The top stop comes from the cover's dominant color, the
+        // bottom stop from its second color, and the middle is a mix
+        // of the two. Each stop is blended toward white or toward a
+        // deep shade until its luminance is in the range where the
+        // mode's text color keeps strong contrast, so a very bright
+        // or very dark cover adapts instead of washing text out.
+        let middle = average.blended(with: second, amount: 0.5)
+        let heroLight = average.tuned(with: white, amounts: [0.66, 0.74, 0.82, 0.88], minLuminance: 0.50)
+        let heroDark = average.tuned(with: darkPaper, amounts: [0.48, 0.58, 0.68, 0.78], maxLuminance: 0.16)
+        let canvasLight = middle.tuned(with: white, amounts: [0.78, 0.84, 0.90], minLuminance: 0.62)
+        let canvasDark = middle.tuned(with: darkPaper, amounts: [0.66, 0.74, 0.82], maxLuminance: 0.11)
+        let bottomLight = second.tuned(with: white, amounts: [0.88, 0.92, 0.95], minLuminance: 0.76)
+        let bottomDark = second.tuned(with: deep, amounts: [0.78, 0.86, 0.92], maxLuminance: 0.06)
+        let shadowLight = average.blended(with: black, amount: 0.35).rgba(alpha: 0.35)
+        let shadowDark = average.blended(with: black, amount: 0.55).rgba(alpha: 0.50)
         let ruleLight = average.blended(with: white, amount: 0.45)
         let ruleDark = average.blended(with: white, amount: 0.18)
 
@@ -178,9 +216,12 @@ enum LyricPreview {
         )
     }
 
-    /// Average color of a tiny (max 24px) copy of the cover. Sampling
-    /// the already-loaded thumbnail once keeps this effectively free.
-    private static func averageColor(of artwork: Data) -> RGB? {
+    /// The cover's two dominant colors, found by clustering the
+    /// pixels of a tiny (max 24px) copy of the cover thumbnail that
+    /// TrackDetails already loaded. Sampling once keeps this
+    /// effectively free. When the cover is effectively one color,
+    /// both results are that color's average.
+    private static func dominantColors(of artwork: Data) -> (first: RGB, second: RGB)? {
         guard let source = CGImageSourceCreateWithData(artwork as CFData, nil) else {
             return nil
         }
@@ -207,20 +248,62 @@ enum LyricPreview {
         ) else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        var red = 0.0
-        var green = 0.0
-        var blue = 0.0
-        var count = 0.0
+        var samples: [RGB] = []
         for index in stride(from: 0, to: pixels.count, by: 4) {
             let alpha = Double(pixels[index + 3]) / 255
             guard alpha > 0.5 else { continue }
-            red += Double(pixels[index]) / 255
-            green += Double(pixels[index + 1]) / 255
-            blue += Double(pixels[index + 2]) / 255
-            count += 1
+            samples.append(RGB(r: Double(pixels[index]) / 255,
+                               g: Double(pixels[index + 1]) / 255,
+                               b: Double(pixels[index + 2]) / 255))
         }
-        guard count > 0 else { return nil }
-        return RGB(r: red / count, g: green / count, b: blue / count)
+        guard !samples.isEmpty else { return nil }
+
+        // Vivid pixels weigh more than dull ones, so a mostly beige
+        // cover with strong color accents still themes from its
+        // colors, not just its beige.
+        func mean(_ colors: [RGB]) -> RGB {
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var total = 0.0
+            for color in colors {
+                let weight = 0.35 + color.hsl.s
+                r += color.r * weight
+                g += color.g * weight
+                b += color.b * weight
+                total += weight
+            }
+            return RGB(r: r / total, g: g / total, b: b / total)
+        }
+        func distance(_ a: RGB, _ b: RGB) -> Double {
+            let dr = a.r - b.r
+            let dg = a.g - b.g
+            let db = a.b - b.b
+            return dr * dr + dg * dg + db * db
+        }
+
+        let average = mean(samples)
+        // Seed two clusters with the most separated real pixels,
+        // then refine them a few rounds (k-means with k = 2).
+        var center1 = samples.max { distance($0, average) < distance($1, average) } ?? average
+        var center2 = samples.max { distance($0, center1) < distance($1, center1) } ?? average
+        var count1 = 0
+        var count2 = 0
+        for _ in 0..<6 {
+            let group1 = samples.filter { distance($0, center1) <= distance($0, center2) }
+            let group2 = samples.filter { distance($0, center1) > distance($0, center2) }
+            if !group1.isEmpty { center1 = mean(group1) }
+            if !group2.isEmpty { center2 = mean(group2) }
+            count1 = group1.count
+            count2 = group2.count
+        }
+        let minorityShare = Double(min(count1, count2)) / Double(samples.count)
+        // One-color cover: too little of the second color, or the
+        // two centers are barely different. Use the plain average.
+        guard minorityShare >= 0.15, distance(center1, center2) >= 0.04 else {
+            return (average, average)
+        }
+        return count1 >= count2 ? (center1, center2) : (center2, center1)
     }
 
     // MARK: - HTML
@@ -272,7 +355,7 @@ enum LyricPreview {
         if let artwork = track.artwork {
             cover = "<img class='cover' src='data:image/jpeg;base64,\(artwork.base64EncodedString())' alt='Album artwork'>"
         } else {
-            cover = ""
+            cover = "<div class='cover placeholder' aria-hidden='true'>&#9834;</div>"
         }
         let bodyHTML = lines.isEmpty ? "<p>This lyric file is empty.</p>" : lines.joined(separator: "\n")
         return """
@@ -292,6 +375,7 @@ enum LyricPreview {
         .frame { max-width:800px; box-sizing:border-box; margin:auto; padding-inline:clamp(20px,6vw,48px); }
         .heading { display:flex; align-items:center; gap:clamp(16px,4vw,30px); padding-block:28px; }
         .cover { flex:none; width:clamp(78px,24vw,132px); aspect-ratio:1; object-fit:cover; border-radius:14px; box-shadow:0 10px 28px var(--shadow); }
+        .placeholder { display:grid; place-items:center; box-sizing:border-box; background:var(--canvas); color:var(--accent); border:1px solid var(--rule); font-size:2.2rem; }
         .track { min-width:0; overflow-wrap:anywhere; }
         h1 { font:800 clamp(1.7rem,5.4vw,2.9rem)/1.06 -apple-system, sans-serif; letter-spacing:-.03em; margin:0; }
         p { margin:0; }
@@ -311,6 +395,12 @@ enum LyricPreview {
           .lyrics { padding-block:18px 30px; }
           .line { grid-template-columns:52px minmax(0,1fr); gap:10px; font-size:1.04rem; }
           .time { font-size:.68rem; line-height:2.25; }
+        }
+        @media (max-width:380px) {
+          .heading { flex-direction:column; align-items:flex-start; gap:12px; padding-block:18px; }
+          .cover { width:92px; }
+          h1 { font-size:1.35rem; }
+          .line { grid-template-columns:44px minmax(0,1fr); gap:8px; font-size:1rem; }
         }
         </style></head><body>
         <header><div class="frame heading">\(cover)<div class="track"><h1>\(escape(title))</h1>\(artist)\(albumHTML)</div></div></header>
