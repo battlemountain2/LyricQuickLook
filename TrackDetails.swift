@@ -91,7 +91,10 @@ struct TrackDetails {
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 480
+            // The preview never shows the cover larger than 132
+            // points, so 264 pixels (retina) is plenty, and the
+            // smaller image keeps every preview lean and fast.
+            kCGImageSourceThumbnailMaxPixelSize: 264
         ] as CFDictionary
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
             return nil
@@ -100,7 +103,7 @@ struct TrackDetails {
         guard let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             return nil
         }
-        CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.86] as CFDictionary)
+        CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
         return CGImageDestinationFinalize(output) ? data as Data : nil
     }
 }

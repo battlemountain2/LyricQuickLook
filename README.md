@@ -2,7 +2,9 @@
 
 A free, offline macOS Finder extension for previewing `.lrc` lyric files. Select a lyric file in Finder and press Space to see the lyrics and timestamps, plus the song title, artist, album, year, and cover art when available.
 
-The preview takes its colors from the cover art: a tiny copy of the cover is sampled once, its two dominant colors become a full background gradient for the whole preview, header and lyrics alike, richest at the top and easing to a softer shade in light mode or a deeper shade in dark mode at the bottom. Each gradient stop is adjusted until the text over it keeps strong contrast, so bright and dark covers both stay readable. A matching accent colors the timestamps, and the artwork shadow is tinted with the cover's own dark shade. Black and white covers give a monochrome theme. If there is no artwork, a simple music note tile stands in for the cover and the preview uses a default purple palette.
+The preview takes its colors from the cover art: a tiny copy of the cover is sampled once, and its colors become a full background gradient for the whole preview, header and lyrics alike. When the cover's top and bottom halves have clearly different dominant colors, each half owns its end of the gradient, the way the artwork itself is laid out; otherwise the cover's two dominant colors are used. Vivid pixels weigh more in the sampling and the chosen colors get a saturation lift, so muted covers do not go muddy. Each gradient stop is adjusted until the text over it keeps strong contrast, so bright and dark covers both stay readable. A matching accent colors the timestamps, and the artwork shadow is tinted with the cover's own dark shade. Black and white covers give a monochrome theme. If there is no artwork, a simple music note tile stands in for the cover and the preview uses a default purple palette.
+
+The header also shows the song length, from the file's `[length:]` tag when it has one, otherwise from the last lyric timestamp. Files saved in legacy encodings are read too: UTF-8 first, then Shift-JIS for Japanese lyric files, then Windows-1252.
 
 Everything runs on your Mac. No network requests, no analytics, and your song and lyric files are never edited.
 
@@ -30,7 +32,7 @@ This compiles the app and the Quick Look extension for both Mac architectures, c
 
 ## Install
 
-From a release download: unzip `LyricQuickLook-1.3.zip`, move `Lyric Quick Look.app` to your Applications folder, and open it once. The app is signed locally (ad hoc), not notarized, so on first open macOS may ask you to confirm: right-click the app and choose Open.
+From a release download: unzip `LyricQuickLook-1.4.zip`, move `Lyric Quick Look.app` to your Applications folder, and open it once. The app is signed locally (ad hoc), not notarized, so on first open macOS may ask you to confirm: right-click the app and choose Open.
 
 From a build: copy `build/Lyric Quick Look.app` to your Applications folder (`~/Applications` or `/Applications`).
 2. Open the app once from Finder so macOS registers the extension.

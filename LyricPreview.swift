@@ -18,8 +18,21 @@ enum LyricPreview {
         if hasUTF16BOM, let text = String(data: data, encoding: .utf16) {
             return text
         }
-        return String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .windowsCP1252)
+        if let text = String(data: data, encoding: .utf8) {
+            return text
+        }
+        // Many downloaded lyric files are Shift-JIS (Japanese) or a
+        // legacy Windows encoding. Windows-1252 decodes almost any
+        // bytes, so it would turn Shift-JIS text into mojibake;
+        // accept Shift-JIS first, but only when the decode actually
+        // contains Japanese characters.
+        if let text = String(data: data, encoding: .shiftJIS),
+           text.unicodeScalars.contains(where: {
+               (0x3040...0x30FF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value)
+           }) {
+            return text
+        }
+        return String(data: data, encoding: .windowsCP1252)
             ?? String(decoding: data, as: UTF8.self)
     }
 
@@ -248,13 +261,27 @@ enum LyricPreview {
         ) else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
+        // The pixel buffer's first rows are the bottom of the image
+        // (Core Graphics draws upward), so the second half of the
+        // rows is the cover's top half.
         var samples: [RGB] = []
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            let alpha = Double(pixels[index + 3]) / 255
-            guard alpha > 0.5 else { continue }
-            samples.append(RGB(r: Double(pixels[index]) / 255,
-                               g: Double(pixels[index + 1]) / 255,
-                               b: Double(pixels[index + 2]) / 255))
+        var topSamples: [RGB] = []
+        var bottomSamples: [RGB] = []
+        for row in 0..<height {
+            for column in 0..<width {
+                let index = (row * width + column) * 4
+                let alpha = Double(pixels[index + 3]) / 255
+                guard alpha > 0.5 else { continue }
+                let color = RGB(r: Double(pixels[index]) / 255,
+                                g: Double(pixels[index + 1]) / 255,
+                                b: Double(pixels[index + 2]) / 255)
+                samples.append(color)
+                if row >= height / 2 {
+                    topSamples.append(color)
+                } else {
+                    bottomSamples.append(color)
+                }
+            }
         }
         guard !samples.isEmpty else { return nil }
 
@@ -282,28 +309,42 @@ enum LyricPreview {
             return dr * dr + dg * dg + db * db
         }
 
-        let average = mean(samples)
-        // Seed two clusters with the most separated real pixels,
-        // then refine them a few rounds (k-means with k = 2).
-        var center1 = samples.max { distance($0, average) < distance($1, average) } ?? average
-        var center2 = samples.max { distance($0, center1) < distance($1, center1) } ?? average
-        var count1 = 0
-        var count2 = 0
-        for _ in 0..<6 {
-            let group1 = samples.filter { distance($0, center1) <= distance($0, center2) }
-            let group2 = samples.filter { distance($0, center1) > distance($0, center2) }
-            if !group1.isEmpty { center1 = mean(group1) }
-            if !group2.isEmpty { center2 = mean(group2) }
-            count1 = group1.count
-            count2 = group2.count
+        // Two dominant colors of a pixel set: seed two clusters with
+        // the most separated real pixels, then refine them a few
+        // rounds (k-means with k = 2). A set that is effectively one
+        // color returns that color twice.
+        func cluster(_ set: [RGB]) -> (first: RGB, second: RGB) {
+            let average = mean(set)
+            var center1 = set.max { distance($0, average) < distance($1, average) } ?? average
+            var center2 = set.max { distance($0, center1) < distance($1, center1) } ?? average
+            var count1 = 0
+            var count2 = 0
+            for _ in 0..<6 {
+                let group1 = set.filter { distance($0, center1) <= distance($0, center2) }
+                let group2 = set.filter { distance($0, center1) > distance($0, center2) }
+                if !group1.isEmpty { center1 = mean(group1) }
+                if !group2.isEmpty { center2 = mean(group2) }
+                count1 = group1.count
+                count2 = group2.count
+            }
+            let minorityShare = Double(min(count1, count2)) / Double(set.count)
+            guard minorityShare >= 0.15, distance(center1, center2) >= 0.04 else {
+                return (average, average)
+            }
+            return count1 >= count2 ? (center1, center2) : (center2, center1)
         }
-        let minorityShare = Double(min(count1, count2)) / Double(samples.count)
-        // One-color cover: too little of the second color, or the
-        // two centers are barely different. Use the plain average.
-        guard minorityShare >= 0.15, distance(center1, center2) >= 0.04 else {
-            return (average, average)
+
+        // Spatial first: when the cover's top and bottom halves have
+        // clearly different dominant colors, each half owns its end
+        // of the gradient, the way the artwork itself is laid out.
+        if topSamples.count >= 8, bottomSamples.count >= 8 {
+            let top = cluster(topSamples).first
+            let bottom = cluster(bottomSamples).first
+            if distance(top, bottom) >= 0.04 {
+                return (top, bottom)
+            }
         }
-        return count1 >= count2 ? (center1, center2) : (center2, center1)
+        return cluster(samples)
     }
 
     // MARK: - HTML
@@ -312,6 +353,7 @@ enum LyricPreview {
         var metadata: [String: String] = [:]
         var lines: [String] = []
         var timedLineCount = 0
+        var lastSeconds = 0.0
         for raw in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             var body = raw.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}")))
             if let tag = metadataTag.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
@@ -338,6 +380,12 @@ enum LyricPreview {
 
             let time = times.joined(separator: " · ")
             if !time.isEmpty { timedLineCount += 1 }
+            for stamp in times {
+                let parts = stamp.split(separator: ":")
+                if parts.count == 2, let minutes = Double(parts[0]), let seconds = Double(parts[1]) {
+                    lastSeconds = max(lastSeconds, minutes * 60 + seconds)
+                }
+            }
             lines.append("<div class='line'><span class='time'>\(escape(time))</span><span>\(escape(body))</span></div>")
         }
 
@@ -348,7 +396,16 @@ enum LyricPreview {
         let artist = (tag("ar") ?? track.artist).map { "<p class='artist'>\(escape($0))</p>" } ?? ""
         let album = tag("al") ?? track.album
         let year = TrackDetails.year(in: tag("year") ?? tag("date")) ?? track.year
-        let albumDetails = [album, year].compactMap { $0 }.joined(separator: " · ")
+        // Song length for the header: the file's own [length:] tag
+        // when it has one, otherwise the last lyric timestamp.
+        var duration: String?
+        if let stated = tag("length") {
+            duration = stated
+        } else if lastSeconds > 0 {
+            let total = Int(lastSeconds.rounded())
+            duration = "\(total / 60):\(String(format: "%02d", total % 60))"
+        }
+        let albumDetails = [album, year, duration].compactMap { $0 }.joined(separator: " · ")
         let albumHTML = albumDetails.isEmpty ? "" : "<p class='album'>\(escape(albumDetails))</p>"
         let palette = palette(from: track.artwork)
         let cover: String
