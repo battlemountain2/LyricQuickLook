@@ -2,6 +2,12 @@
 
 This is one of Brayan Quinonez's personal projects. A macOS Quick Look extension that previews .lrc lyric files with track details. The project's home note lives in his Obsidian vault at `notes/projects/LyricQuickLook.md`. Read it before starting: it holds the current status, where work left off, the roadmap, and the decision log.
 
+## Non-negotiables, read first
+
+- Update the vault project note and write a session log in the vault under `notes/agents/logs/` before you finish, even if the task failed. Failed work gets logged too.
+- Your final message must prove it: end with the four handoff answers (what changed, how it was verified, what is uncommitted or unpushed, what is still open) and the exact paths of the vault note you updated and the log file you created. If you cannot name the paths, you did not do it, so go back and do it.
+- Never commit or push without Brayan's explicit yes.
+
 ## Before you touch anything
 
 - Read this file, the README, and the vault project note, in that order.
