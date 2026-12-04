@@ -17,7 +17,7 @@ cp PreviewInfo.plist "$extension/Contents/Info.plist"
 for arch in arm64 x86_64; do
     target="$arch-apple-macosx13.0"
     xcrun swiftc -parse-as-library -O -sdk "$sdk" -target "$target" -module-cache-path "$build_dir/module-cache" \
-        -module-name LyricQuickLook App.swift -o "$build_dir/LyricQuickLook-$arch"
+        -module-name LyricQuickLook App.swift Player.swift LyricPreview.swift TrackDetails.swift -o "$build_dir/LyricQuickLook-$arch"
     xcrun swiftc -parse-as-library -O -sdk "$sdk" -target "$target" -module-cache-path "$build_dir/module-cache" \
         -module-name LyricPreviewExtension -application-extension \
         ExtensionMain.swift PreviewProvider.swift LyricPreview.swift TrackDetails.swift \
